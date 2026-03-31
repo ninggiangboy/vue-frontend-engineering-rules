@@ -1,6 +1,6 @@
 # Frontend Engineering Rules
-**Stack:** Vue 3 · TypeScript · VueUse · Pinia · TanStack Query · VeeValidate · Zod
-**Version:** 3.2
+**Stack:** Vue 3 · TypeScript · VueUse · Pinia · TanStack Query · VeeValidate · Zod · Headless UI (Vue)
+**Version:** 3.3
 **Target:** AI agents + human engineers
 
 ---
@@ -174,7 +174,9 @@ Component → Composable → Service → Backend
       user.types.ts         <- types/interfaces
       user.consts.ts        <- feature-specific constants
   /shared
-    /components             <- UI components used by 3+ features
+    /components
+      /common              <- design-system components (AppButton, AppInput, ...)
+      /composed            <- feature-agnostic composites built from common components
     /composables            <- composables used by 3+ features
     /utils                  <- pure functions, no Vue reactivity
     /consts                 <- global constants (enums, status codes, magic numbers)
@@ -191,6 +193,7 @@ Component → Composable → Service → Backend
 - Features must NEVER depend on other features
 - If a composable or component is used by multiple features, move it to `shared/`
 - `shared/` has no internal dependencies
+- Feature components must consume UI through `shared/components/common` first
 
 **Placement decision test:**
 - Used by 1 feature → stays inside that feature folder
@@ -376,6 +379,87 @@ props.user.name = 'new name'
 
 // ✅ CORRECT
 emit('update:user', { ...props.user, name: 'new name' })
+```
+
+---
+
+### RULE-COMP-09 · Common Components First [CRITICAL]
+
+All reusable UI primitives must come from `shared/components/common`. Do not create ad-hoc local button/input/select variants inside features.
+
+**Required:**
+- Use `AppButton`, `AppInput`, `AppTextarea`, `AppSelect`, `AppCheckbox`, `AppDialog`, etc. from `@/shared/components/common`
+- Add new primitives to `shared/components/common` when a use-case cannot be handled by existing API
+- Keep visual consistency (size, spacing, focus ring, disabled state) inside the common component, not per-feature
+
+**Forbidden:**
+- Defining feature-local primitive clones such as `UserButton.vue`, `ProfileInput.vue` when `AppButton`/`AppInput` can be reused
+- Styling raw HTML controls repeatedly in feature components
+- Importing third-party UI primitives directly in feature components
+
+```vue
+<!-- ❌ VIOLATION: feature-local primitive + repeated styling -->
+<template>
+  <button class="rounded-md bg-blue-600 px-4 py-2 text-white">Save</button>
+  <input class="h-10 w-full rounded border px-3" />
+</template>
+
+<!-- ✅ CORRECT: consume common primitives -->
+<script setup lang="ts">
+import { AppButton, AppInput } from '@/shared/components/common'
+</script>
+
+<template>
+  <AppButton variant="primary">Save</AppButton>
+  <AppInput placeholder="Enter value" />
+</template>
+```
+
+---
+
+### RULE-COMP-10 · Headless UI via Common Wrappers Only [CRITICAL]
+
+`@headlessui/vue` is the approved headless primitive library. It must be used only inside `shared/components/common` wrappers, never directly in feature code.
+
+```vue
+<!-- ❌ VIOLATION: direct Headless UI usage in a feature component -->
+<script setup lang="ts">
+import { Dialog, DialogPanel } from '@headlessui/vue'
+</script>
+
+<!-- ✅ CORRECT: feature imports common wrapper -->
+<script setup lang="ts">
+import { AppDialog } from '@/shared/components/common'
+</script>
+
+<template>
+  <AppDialog :open="isOpen" title="Confirm delete" @close="closeDialog">
+    ...
+  </AppDialog>
+</template>
+```
+
+**Rule:** when introducing a new headless primitive (e.g. Combobox, Listbox, Menu), first implement/extend the corresponding `App*` component in `shared/components/common`, then consume that wrapper in features.
+
+---
+
+### RULE-COMP-11 · Common Component Contract
+
+Every component in `shared/components/common` must follow:
+- Typed props + emits (RULE-COMP-03)
+- Accessibility defaults (keyboard nav, ARIA attrs, visible focus)
+- Unified API surface (`size`, `variant`, `disabled`, `loading` where applicable)
+- No business/domain logic
+
+Example structure:
+```
+shared/components/common/
+  AppButton.vue
+  AppInput.vue
+  AppTextarea.vue
+  AppSelect.vue
+  AppDialog.vue
+  index.ts
 ```
 
 ---
@@ -1169,6 +1253,8 @@ async function fetchData(id: number) {
 | AP-16 | Manual validation logic (`if (!email.includes('@'))`) when a Zod schema exists | Always delegate field validation to the Zod schema via `toTypedSchema` |
 | AP-17 | Calling `setErrors` on every API error without distinguishing field vs. general errors | Field-specific errors go to `setErrors`; general errors go to toast |
 | AP-18 | Accessing `values.someField` directly in template for conditional logic | Use a `computed` that reads from `values` |
+| AP-19 | Direct import/use of `@headlessui/vue` (or other UI primitive libs) inside `features/*` | UI primitives must be wrapped in `shared/components/common` first |
+| AP-20 | Creating feature-local primitive UI components (`*Button`, `*Input`, `*Dialog`) without extending common components | Reuse or extend `App*` components in `shared/components/common` |
 
 ### Soft Violations — Flag and Recommend Fix
 
@@ -1229,6 +1315,8 @@ If you are an AI agent generating or reviewing Vue 3 code, follow this protocol:
 - [ ] Forms use VeeValidate + Zod; schema defined in `*.types.ts`; types inferred via `z.infer`
 - [ ] Field arrays use the `id` from `useFieldArray` as the `:key`
 - [ ] Server errors mapped to fields via `setErrors`; unrecognised errors shown as toast
+- [ ] Feature UI consumes `App*` components from `shared/components/common` instead of raw primitives
+- [ ] `@headlessui/vue` is only used inside common component wrappers
 
 ### When Reviewing Existing Code
 
@@ -1244,7 +1332,7 @@ VeeValidate with Zod is the **mandatory solution for all forms**. It replaces ma
 
 **Required packages:**
 ```bash
-npm install vee-validate @vee-validate/zod zod
+pnpm add vee-validate @vee-validate/zod zod @headlessui/vue
 ```
 
 **Mental model:**
@@ -1347,6 +1435,7 @@ export type SignUpFormValues = z.infer<typeof signUpSchema>
 <script setup lang="ts">
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
+import { AppButton, AppInput } from '@/shared/components/common'
 import { signUpSchema, type SignUpFormValues } from './auth.types'
 
 const { defineField, handleSubmit, errors } = useForm<SignUpFormValues>({
@@ -1370,17 +1459,17 @@ const onSubmit = handleSubmit((values) => {
 
     <div class="form-item">
       <label>Email</label>
-      <input v-model="email" v-bind="emailProps" placeholder="Enter your email" />
+      <AppInput v-model="email" v-bind="emailProps" placeholder="Enter your email" />
       <span class="form-error">{{ errors.email }}</span>
     </div>
 
     <div class="form-item">
       <label>Name</label>
-      <input v-model="name" v-bind="nameProps" placeholder="Enter your name" />
+      <AppInput v-model="name" v-bind="nameProps" placeholder="Enter your name" />
       <span class="form-error">{{ errors.name }}</span>
     </div>
 
-    <button type="submit" class="w-full">Sign up</button>
+    <AppButton type="submit" class="w-full">Sign up</AppButton>
   </form>
 </template>
 ```
@@ -1404,6 +1493,7 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { useMutation } from '@tanstack/vue-query'
 import { api } from '@/shared/lib/api'
+import { AppButton, AppInput } from '@/shared/components/common'
 import { signUpSchema, type SignUpFormValues } from './auth.types'
 
 const { defineField, handleSubmit, errors } = useForm<SignUpFormValues>({
@@ -1432,21 +1522,21 @@ const onSubmit = handleSubmit((values) => {
       <div class="grid gap-4">
         <div class="form-item">
           <label>Email</label>
-          <input v-model="email" v-bind="emailProps" />
+          <AppInput v-model="email" v-bind="emailProps" />
           <span class="form-error">{{ errors.email }}</span>
         </div>
 
         <div class="form-item">
           <label>Name</label>
-          <input v-model="name" v-bind="nameProps" />
+          <AppInput v-model="name" v-bind="nameProps" />
           <span class="form-error">{{ errors.name }}</span>
         </div>
       </div>
     </LoadingOverlay>
 
-    <button type="submit" :disabled="signUpMutation.isPending" class="w-full">
+    <AppButton type="submit" :disabled="signUpMutation.isPending" class="w-full">
       Sign up
-    </button>
+    </AppButton>
   </form>
 </template>
 ```
@@ -1511,6 +1601,7 @@ export type RegisterFormValues = z.infer<typeof registerSchema>
 <script setup lang="ts">
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
+import { AppButton, AppInput } from '@/shared/components/common'
 import { registerSchema, type RegisterFormValues } from './auth.types'
 
 const { defineField, handleSubmit, errors } = useForm<RegisterFormValues>({
@@ -1529,20 +1620,20 @@ const onSubmit = handleSubmit((values) => { /* ... */ })
   <form @submit.prevent="onSubmit" class="space-y-4">
     <div class="form-item">
       <label>Email</label>
-      <input v-model="email" v-bind="emailProps" />
+      <AppInput v-model="email" v-bind="emailProps" />
       <span class="form-error">{{ errors.email }}</span>
     </div>
     <div class="form-item">
       <label>Password</label>
-      <input v-model="password" v-bind="passwordProps" type="password" />
+      <AppInput v-model="password" v-bind="passwordProps" type="password" />
       <span class="form-error">{{ errors.password }}</span>
     </div>
     <div class="form-item">
       <label>Confirm Password</label>
-      <input v-model="confirmPassword" v-bind="confirmPasswordProps" type="password" />
+      <AppInput v-model="confirmPassword" v-bind="confirmPasswordProps" type="password" />
       <span class="form-error">{{ errors.confirmPassword }}</span>
     </div>
-    <button type="submit">Register</button>
+    <AppButton type="submit">Register</AppButton>
   </form>
 </template>
 ```
@@ -1584,6 +1675,7 @@ export type CreateUserFormValues = z.infer<typeof createUserSchema>
 import { computed } from 'vue'
 import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
+import { AppButton, AppInput, AppSelect } from '@/shared/components/common'
 import { createUserSchema, UserRole, type CreateUserFormValues } from './user.types'
 
 const { defineField, handleSubmit, errors, values } = useForm<CreateUserFormValues>({
@@ -1606,16 +1698,16 @@ const onSubmit = handleSubmit((formValues) => { /* ... */ })
   <form @submit.prevent="onSubmit" class="space-y-4">
     <div class="form-item">
       <label>Role</label>
-      <select v-model="role" v-bind="roleProps">
+      <AppSelect v-model="role" v-bind="roleProps">
         <option value="user">User</option>
         <option value="admin">Admin</option>
-      </select>
+      </AppSelect>
       <span class="form-error">{{ errors.role }}</span>
     </div>
 
     <div class="form-item">
       <label>Name</label>
-      <input v-model="name" v-bind="nameProps" />
+      <AppInput v-model="name" v-bind="nameProps" />
       <span class="form-error">{{ errors.name }}</span>
     </div>
 
@@ -1627,7 +1719,7 @@ const onSubmit = handleSubmit((formValues) => { /* ... */ })
       <span class="form-error">{{ errors.permissions }}</span>
     </div>
 
-    <button type="submit">Submit</button>
+    <AppButton type="submit">Submit</AppButton>
   </form>
 </template>
 ```
@@ -1664,6 +1756,7 @@ export type InviteUsersFormValues = z.infer<typeof inviteUsersSchema>
 <script setup lang="ts">
 import { useForm, useFieldArray } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
+import { AppButton, AppInput } from '@/shared/components/common'
 import { inviteUsersSchema, type InviteUsersFormValues } from './invite.types'
 
 const { handleSubmit, errors, control } = useForm<InviteUsersFormValues>({
@@ -1692,7 +1785,7 @@ const onSubmit = handleSubmit((values) => { /* ... */ })
       class="grid grid-cols-[1fr_1fr_auto] gap-3"
     >
       <div class="form-item">
-        <input
+        <AppInput
           :name="`users[${index}].email`"
           v-model="fields[index].value.email"
           placeholder="Email"
@@ -1701,7 +1794,7 @@ const onSubmit = handleSubmit((values) => { /* ... */ })
       </div>
 
       <div class="form-item">
-        <input
+        <AppInput
           :name="`users[${index}].name`"
           v-model="fields[index].value.name"
           placeholder="Name"
@@ -1709,25 +1802,25 @@ const onSubmit = handleSubmit((values) => { /* ... */ })
         <span class="form-error">{{ errors[`users[${index}].name`] }}</span>
       </div>
 
-      <button
+      <AppButton
         v-if="fields.length > 1"
         type="button"
         @click="remove(index)"
-        class="btn-danger"
+        variant="danger"
       >
         Remove
-      </button>
+      </AppButton>
     </div>
 
     <!-- Array-level error (e.g. "Add at least one user") -->
     <span v-if="errors.users" class="form-error">{{ errors.users }}</span>
 
-    <button type="button" @click="addUser">+ Add User</button>
+    <AppButton type="button" variant="secondary" @click="addUser">+ Add User</AppButton>
 
     <hr />
 
     <div class="flex justify-end gap-3">
-      <button type="submit">Invite Users</button>
+      <AppButton type="submit">Invite Users</AppButton>
     </div>
   </form>
 </template>
@@ -1756,6 +1849,7 @@ import { useForm } from 'vee-validate'
 import { toTypedSchema } from '@vee-validate/zod'
 import { useMutation } from '@tanstack/vue-query'
 import { ApiError } from '@/shared/lib/apiClient'
+import { AppButton, AppInput } from '@/shared/components/common'
 import { signUpSchema, type SignUpFormValues } from './auth.types'
 
 const { defineField, handleSubmit, errors, setErrors } = useForm<SignUpFormValues>({
@@ -1796,17 +1890,17 @@ const onSubmit = handleSubmit((values) => {
       <div class="grid gap-4">
         <div class="form-item">
           <label>Email</label>
-          <input v-model="email" v-bind="emailProps" />
+          <AppInput v-model="email" v-bind="emailProps" />
           <span class="form-error">{{ errors.email }}</span>
         </div>
         <div class="form-item">
           <label>Name</label>
-          <input v-model="name" v-bind="nameProps" />
+          <AppInput v-model="name" v-bind="nameProps" />
           <span class="form-error">{{ errors.name }}</span>
         </div>
-        <button type="submit" :disabled="signUpMutation.isPending" class="w-full">
+        <AppButton type="submit" :disabled="signUpMutation.isPending" class="w-full">
           Sign up
-        </button>
+        </AppButton>
       </div>
     </LoadingOverlay>
   </form>
@@ -1889,6 +1983,7 @@ const onSubmit = handleSubmit((values) => { /* submit */ })
 <!-- features/profile/ProfileSection.vue — child uses useFormContext -->
 <script setup lang="ts">
 import { useFormContext } from 'vee-validate'
+import { AppInput, AppSelect, AppTextarea } from '@/shared/components/common'
 import type { ProfileFormValues } from './profile.types'
 
 // ✅ useFormContext — access the parent form without prop drilling
@@ -1905,24 +2000,24 @@ const [gender, genderProps] = defineField('gender')
 
     <div class="form-item">
       <label>Name</label>
-      <input v-model="name" v-bind="nameProps" />
+      <AppInput v-model="name" v-bind="nameProps" />
       <span class="form-error">{{ errors.name }}</span>
     </div>
 
     <div class="form-item">
       <label>Bio</label>
-      <textarea v-model="bio" v-bind="bioProps" />
+      <AppTextarea v-model="bio" v-bind="bioProps" />
       <span class="form-error">{{ errors.bio }}</span>
     </div>
 
     <div class="form-item">
       <label>Gender</label>
-      <select v-model="gender" v-bind="genderProps">
+      <AppSelect v-model="gender" v-bind="genderProps">
         <option value="">Select…</option>
         <option value="male">Male</option>
         <option value="female">Female</option>
         <option value="other">Other</option>
-      </select>
+      </AppSelect>
       <span class="form-error">{{ errors.gender }}</span>
     </div>
   </div>
@@ -1933,6 +2028,7 @@ const [gender, genderProps] = defineField('gender')
 <!-- features/profile/WorkHistorySection.vue — child with field array -->
 <script setup lang="ts">
 import { useFormContext, useFieldArray } from 'vee-validate'
+import { AppButton, AppInput } from '@/shared/components/common'
 import type { ProfileFormValues } from './profile.types'
 
 const { errors } = useFormContext<ProfileFormValues>()
@@ -1955,20 +2051,20 @@ function addWork() {
     >
       <div class="form-item">
         <label>Position</label>
-        <input v-model="fields[index].value.position" :name="`works[${index}].position`" />
+        <AppInput v-model="fields[index].value.position" :name="`works[${index}].position`" />
         <span class="form-error">{{ errors[`works[${index}].position`] }}</span>
       </div>
       <div class="form-item">
         <label>Company</label>
-        <input v-model="fields[index].value.company" :name="`works[${index}].company`" />
+        <AppInput v-model="fields[index].value.company" :name="`works[${index}].company`" />
         <span class="form-error">{{ errors[`works[${index}].company`] }}</span>
       </div>
       <div class="col-span-2 flex justify-end">
-        <button type="button" @click="remove(index)" class="btn-danger">Delete</button>
+        <AppButton type="button" @click="remove(index)" variant="danger">Delete</AppButton>
       </div>
     </div>
 
-    <button type="button" @click="addWork">+ Add Work</button>
+    <AppButton type="button" variant="secondary" @click="addWork">+ Add Work</AppButton>
   </div>
 </template>
 ```
